@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { handleError, Errors } from "@/lib/error-handler";
+import { PaginatedPollsResponse, PaginationInfo, PollResult } from "../types";
 
 // Input validation and sanitization
 function sanitizeInput(input: string): string {
@@ -220,4 +221,161 @@ export async function updatePoll(pollId: string, formData: FormData) {
   }
 
   return { error: null };
+}
+
+// GET PAGINATED POLLS
+export async function getPaginatedPolls(skip: number = 0, limit: number = 10): Promise<{
+  data?: PaginatedPollsResponse;
+  error?: string;
+}> {
+  const supabase = await createClient();
+
+  // Validate pagination parameters
+  if (skip < 0) {
+    return { error: "Skip parameter must be non-negative" };
+  }
+
+  if (limit <= 0 || limit > 100) {
+    return { error: "Limit must be between 1 and 100" };
+  }
+
+  try {
+    // Get total count
+    const { count: totalCount, error: countError } = await supabase
+      .from("polls")
+      .select("*", { count: "exact", head: true });
+
+    if (countError) {
+      return { error: countError.message };
+    }
+
+    // Get paginated polls
+    const { data: polls, error: pollsError } = await supabase
+      .from("polls")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .range(skip, skip + limit - 1);
+
+    if (pollsError) {
+      return { error: pollsError.message };
+    }
+
+    const total = totalCount || 0;
+    const hasMore = skip + limit < total;
+
+    const pagination: PaginationInfo = {
+      skip,
+      limit,
+      total,
+      has_more: hasMore,
+      current_page: Math.floor(skip / limit) + 1
+    };
+
+    const response: PaginatedPollsResponse = {
+      polls: polls || [],
+      pagination
+    };
+
+    return { data: response };
+  } catch (error) {
+    return { error: handleError(error).message };
+  }
+}
+
+// GET ALL POLLS (for admin or public listing)
+export async function getAllPolls(): Promise<{
+  polls?: any[];
+  error?: string;
+}> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("polls")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    return { error: error.message };
+  }
+
+  return { polls: data || [] };
+}
+
+// GET POLL RESULTS WITH VOTE COUNTS
+export async function getPollResults(pollId: string): Promise<{
+  data?: PollResult;
+  error?: string;
+}> {
+  const supabase = await createClient();
+
+  // Validate UUID format
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuidRegex.test(pollId)) {
+    return { error: "Invalid poll ID format." };
+  }
+
+  try {
+    // Get poll data
+    const { data: poll, error: pollError } = await supabase
+      .from("polls")
+      .select("*")
+      .eq("id", pollId)
+      .single();
+
+    if (pollError || !poll) {
+      return { error: "Poll not found." };
+    }
+
+    // Get all votes for this poll
+    const { data: votes, error: votesError } = await supabase
+      .from("votes")
+      .select("option_index, user_id")
+      .eq("poll_id", pollId);
+
+    if (votesError) {
+      return { error: votesError.message };
+    }
+
+    // Count votes per option
+    const voteCounts = new Map<number, number>();
+    votes?.forEach(vote => {
+      const count = voteCounts.get(vote.option_index) || 0;
+      voteCounts.set(vote.option_index, count + 1);
+    });
+
+    const totalVotes = votes?.length || 0;
+
+    // Build results with vote counts and percentages
+    const options = poll.options.map((optionText, index) => {
+      const votes = voteCounts.get(index) || 0;
+      const percentage = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
+      
+      return {
+        index,
+        text: optionText,
+        votes,
+        percentage
+      };
+    });
+
+    // Check if current user has voted
+    const { data: { user } } = await supabase.auth.getUser();
+    let userVote: number | undefined;
+    
+    if (user) {
+      const userVoteData = votes?.find(vote => vote.user_id === user.id);
+      userVote = userVoteData?.option_index;
+    }
+
+    const result: PollResult = {
+      poll,
+      options,
+      total_votes: totalVotes,
+      user_vote: userVote
+    };
+
+    return { data: result };
+  } catch (error) {
+    return { error: handleError(error).message };
+  }
 }

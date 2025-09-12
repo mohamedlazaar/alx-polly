@@ -8,14 +8,23 @@ export interface User {
   updatedAt: Date;
 }
 
-// Poll types
+// Poll types - matching actual database structure
+export interface Poll {
+  id: string;
+  question: string;
+  options: string[];
+  user_id: string;
+  created_at: string;
+}
+
+// Legacy poll types for backward compatibility
 export interface PollOption {
   id: string;
   text: string;
   votes: number;
 }
 
-export interface Poll {
+export interface LegacyPoll {
   id: string;
   title: string;
   description?: string;
@@ -35,10 +44,23 @@ export interface PollSettings {
 // Vote types
 export interface Vote {
   id: string;
-  pollId: string;
-  optionId: string;
-  userId?: string; // Optional if anonymous voting is allowed
-  createdAt: Date;
+  poll_id: string;
+  user_id: string | null;
+  option_index: number;
+  created_at: string;
+}
+
+// Poll results types
+export interface PollResult {
+  poll: Poll;
+  options: Array<{
+    index: number;
+    text: string;
+    votes: number;
+    percentage: number;
+  }>;
+  total_votes: number;
+  user_vote?: number; // Index of user's vote if they voted
 }
 
 // Form types
@@ -59,4 +81,18 @@ export interface RegisterFormData {
   name: string;
   email: string;
   password: string;
+}
+
+// Pagination types
+export interface PaginationInfo {
+  skip: number;
+  limit: number;
+  total: number;
+  has_more: boolean;
+  current_page: number;
+}
+
+export interface PaginatedPollsResponse {
+  polls: Poll[];
+  pagination: PaginationInfo;
 }
